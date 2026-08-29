@@ -4,6 +4,8 @@ This repository publishes native single-file binaries in each GitHub release.
 
 Use a GitHub release when you want a standalone `dotnet-install` executable without first installing the NuGet global tool package.
 
+For stable-action consumers, prefer stable GitHub releases. The repository's GitHub Action uses the latest stable published release binary for branch refs and local-path usage, and falls back to the latest published prerelease only when no stable release exists yet.
+
 ## Choose The Correct Asset
 
 Select the release asset that matches the target machine:
@@ -12,6 +14,9 @@ Select the release asset that matches the target machine:
 - `dotnet-install-<version>-win-arm64.exe`
 - `dotnet-install-<version>-linux-x64`
 - `dotnet-install-<version>-linux-arm64`
+- `dotnet-install-<version>-linux-musl-x64`
+- `dotnet-install-<version>-linux-musl-arm64`
+- `dotnet-install-<version>-osx-x64`
 - `dotnet-install-<version>-osx-arm64`
 
 The asset is the executable itself. It is not wrapped in a `.zip` or `.tar.gz`.
@@ -32,7 +37,7 @@ Each binary asset is accompanied by a `.sha256` sidecar file containing its SHA-
 
 ## Linux And macOS
 
-1. Download the asset for your RID.
+1. Download the asset for your RID. Use a `linux-musl-*` asset for Alpine or another musl-based Linux distribution.
 2. Rename it to `dotnet-install` if you want a stable local command name.
 3. Mark it executable:
 
@@ -56,6 +61,7 @@ After placing the executable, confirm the tool is runnable:
 ```sh
 dotnet-install version
 dotnet-install --help
+dotnet-install self-update --dry-run
 ```
 
 If the command is not found, the binary directory is not on your shell `PATH`. Run the file by path or add its directory to PATH explicitly.
@@ -89,3 +95,11 @@ When those install commands complete:
 - PATH updates are skipped if an existing .NET installation is already discoverable, to avoid shadowing it
 
 Use `--dry-run` first if you want to inspect the resolved install plan before downloading anything.
+
+When you already run the tool from a GitHub release binary, you can update that executable in place with:
+
+```sh
+dotnet-install self-update
+```
+
+The command resolves the latest matching release asset for the current RID, verifies the `.sha256` sidecar, and replaces the current executable. On Windows, the replacement completes after the current process exits.

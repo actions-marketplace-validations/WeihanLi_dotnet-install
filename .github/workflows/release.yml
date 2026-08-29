@@ -31,6 +31,8 @@ jobs:
           - os: windows-11-arm
             rid: win-arm64
           - os: macos-latest
+            rid: osx-x64
+          - os: macos-latest
             rid: osx-arm64
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -40,10 +42,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v5
+      - name: install-dotnet
+        uses: ./
         with:
-          dotnet-version: '10.0.x'
+          version: 10.0.x
 
       - name: Resolve release version
         shell: pwsh
@@ -65,17 +67,19 @@ jobs:
           "NORMALIZED_VERSION=$normalizedVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Build
-        run: dotnet build DotNetInstallManager.slnx -c Release -p:Version=${{ env.NORMALIZED_VERSION }}
+        run: dotnet build DotNetInstall.slnx -c Release -p:Version=${{ env.NORMALIZED_VERSION }}
 
       - name: Test
-        run: dotnet test DotNetInstallManager.slnx -c Release --no-build
+        run: dotnet test DotNetInstall.slnx -c Release --no-build
 
       - name: Publish
         run: >-
-          dotnet publish src/DotNetInstallManager/DotNetInstallManager.csproj
+          dotnet publish src/DotNetInstall/DotNetInstall.csproj
           -c Release
-          -p PublishAot=true
+          -p:PublishAot=true
           -p:Version=${{ env.NORMALIZED_VERSION }}
+          -p:StripSymbols=true
+          -p:InvariantGlobalization=true
           --runtime ${{ matrix.rid }}
           -o "${{ github.workspace }}/artifacts/${{ matrix.rid }}/publish/"
 
@@ -115,6 +119,111 @@ jobs:
 
       - name: Attach to GitHub release
         if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: artifacts/${{ matrix.rid }}/dotnet-install-${{ env.NORMALIZED_VERSION }}-${{ matrix.rid }}*
+
+  publish-musl:
+    name: Publish ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    container:
+      image: mcr.microsoft.com/dotnet/sdk:10.0-alpine-aot
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-musl-x64
+          - os: ubuntu-24.04-arm
+            rid: linux-musl-arm64
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      DOTNET_MULTILEVEL_LOOKUP: '0'
+    steps:
+      - name: Checkout
+        run: |
+          apk add --no-cache git
+          git clone --depth 1 --branch ${{ github.ref_name }} https://github.com/${{ github.repository }}.git .
+
+      - name: Resolve release version
+        shell: sh
+        run: |
+          raw_version="${{ github.event.inputs.version || github.event.release.tag_name || github.ref_name }}"
+          raw_version="$(printf '%s' "$raw_version" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [ -z "$raw_version" ]; then
+            echo "A release version is required." >&2
+            exit 1
+          fi
+
+          case "$raw_version" in
+            refs/tags/*)
+              raw_version="${raw_version#refs/tags/}"
+              ;;
+          esac
+
+          normalized_version="${raw_version#v}"
+          if [ -z "$normalized_version" ]; then
+            echo "Resolved release version is empty." >&2
+            exit 1
+          fi
+
+          echo "NORMALIZED_VERSION=$normalized_version" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: dotnet build DotNetInstall.slnx -c Release -p:Version=${{ env.NORMALIZED_VERSION }}
+
+      - name: Publish
+        run: >-
+          dotnet publish src/DotNetInstall/DotNetInstall.csproj
+          -c Release
+          -p:PublishAot=true
+          -p:Version=${{ env.NORMALIZED_VERSION }}
+          -p:StripSymbols=true
+          -p:InvariantGlobalization=true
+          --runtime ${{ matrix.rid }}
+          -o "./artifacts/${{ matrix.rid }}/publish/"
+
+      - name: Stage artifact
+        shell: sh
+        run: |
+          rid='${{ matrix.rid }}'
+          version='${{ env.NORMALIZED_VERSION }}'
+          publish_dir="./artifacts/${rid}/publish"
+          if [ ! -d "$publish_dir" ]; then
+            echo "Publish directory not found: $publish_dir" >&2
+            exit 1
+          fi
+
+          binary_name='dotnet-install'
+          binary_path="${publish_dir}/${binary_name}"
+          if [ ! -f "$binary_path" ]; then
+            echo "Published binary not found: $binary_path" >&2
+            exit 1
+          fi
+
+          artifact_dir="./artifacts/${rid}"
+          mkdir -p "$artifact_dir"
+          artifact_name="dotnet-install-${version}-${rid}"
+          artifact_path="${artifact_dir}/${artifact_name}"
+          cp "$binary_path" "$artifact_path"
+          hash="$(sha256sum "$artifact_path" | cut -d ' ' -f 1)"
+          printf '%s  %s' "$hash" "$artifact_name" > "${artifact_path}.sha256"
+          echo "Staged $artifact_path"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v7
+        if: matrix.rid != 'linux-musl-arm64' # Skip uploading musl artifact as a workflow artifact
+        with:
+          name: dotnet-install-${{ env.NORMALIZED_VERSION }}-${{ matrix.rid }}
+          path: artifacts/${{ matrix.rid }}/dotnet-install-${{ env.NORMALIZED_VERSION }}-${{ matrix.rid }}*
+          if-no-files-found: error
+
+      - name: Upload Assets
+        if: github.event_name == 'release'
+        run: |
+          git config --global --add safe.directory '*'
+          apk add github-cli
+          gh release upload ${{ github.ref_name }} artifacts/${{ matrix.rid }}/dotnet-install-${{ env.NORMALIZED_VERSION }}-${{ matrix.rid }}*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

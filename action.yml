@@ -1,13 +1,22 @@
-name: setup-dotnet-install
+name: install-dotnet
 description: Install a .NET SDK by downloading this repository's dotnet-install release binary and using it to provision a local SDK.
 branding:
   icon: 'chevron-right'
-  color: 'black'
+  color: 'blue'
 
 inputs:
   version:
-    description: .NET SDK version selector to install, for example 10.0.201 or 10.0.x
-    required: true
+    description: .NET SDK version selector(s) to install, for example 10.0.201 or a newline-delimited list such as 10.0.x and 9.0.x
+    required: false
+    default: ''
+  dotnet-version:
+    description: .NET SDK version selector(s) to install, alias of `version`, for example 10.0.201 or a newline-delimited list such as 10.0.x and 9.0.x
+    required: false
+    default: ''
+  global-json-file:
+    description: Path to a global.json file whose sdk.version should be installed. Cannot be combined with version or dotnet-version.
+    required: false
+    default: ''
   install-dir:
     description: Install directory for the SDK. Defaults to a temp folder under the runner temp directory.
     required: false
@@ -15,7 +24,7 @@ inputs:
 
 outputs:
   resolved-version:
-    description: Resolved SDK version selected by dotnet-install.
+    description: Resolved SDK version or newline-delimited SDK versions selected by dotnet-install.
     value: ${{ steps.install.outputs.resolved-version }}
   install-dir:
     description: Absolute install directory used for the SDK.
@@ -34,6 +43,7 @@ runs:
       name: Resolve setup parameters
       shell: pwsh
       env:
+        GITHUB_TOKEN: ${{ github.token }}
         ACTION_REPOSITORY: ${{ github.action_repository }}
         ACTION_REF: ${{ github.action_ref }}
         RUNNER_OS_NAME: ${{ runner.os }}
@@ -42,6 +52,7 @@ runs:
       run: |
         & "${{ github.action_path }}/scripts/github-actions/Resolve-SetupDotNetInstallAction.ps1" `
           -Version '${{ inputs.version }}' `
+          -DotNetVersion '${{ inputs.dotnet-version }}' `
           -InstallDir '${{ inputs.install-dir }}' `
           -ActionRepository $env:ACTION_REPOSITORY `
           -ActionRef $env:ACTION_REF `
@@ -58,6 +69,8 @@ runs:
       run: |
         & "${{ github.action_path }}/scripts/github-actions/Install-DotNetSdkFromRelease.ps1" `
           -RequestedVersion '${{ inputs.version }}' `
+          -DotNetVersion '${{ inputs.dotnet-version }}' `
+          -GlobalJsonFile '${{ inputs.global-json-file }}' `
           -InstallDir '${{ steps.prepare.outputs.install-dir }}' `
           -ToolPath '${{ steps.prepare.outputs.tool-path }}' `
           -DownloadUrl '${{ steps.prepare.outputs.download-url }}' `
